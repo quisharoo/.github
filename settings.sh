@@ -73,8 +73,10 @@ for repo in $repos; do
     extra=""
   fi
   more=$(node "$(dirname -- "${BASH_SOURCE[0]}")/required-checks.mjs" <<<"$extra")
-  repo_ruleset=$(jq --argjson more "$more" '
-    (.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks) += $more' <<<"$ruleset")
+  strict=$(node "$(dirname -- "${BASH_SOURCE[0]}")/required-checks.mjs" --up-to-date <<<"$extra")
+  repo_ruleset=$(jq --argjson more "$more" --argjson strict "$strict" '
+    (.rules[] | select(.type == "required_status_checks") | .parameters) |=
+      (.required_status_checks += $more | .strict_required_status_checks_policy = $strict)' <<<"$ruleset")
   id=$(gh api "repos/$slug/rulesets" --jq '.[] | select(.name == "standard") | .id')
   if [ -n "$id" ]; then
     gh api -X PUT "repos/$slug/rulesets/$id" --input - <<<"$repo_ruleset" >/dev/null

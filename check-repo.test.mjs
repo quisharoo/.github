@@ -44,7 +44,7 @@ esac
 // hub-b3nuv: codex-review is posted by an account, not GitHub Actions, so a
 // required check tied to the Actions app could never pass, and an untied one
 // was reported as undeclared and removed.
-function rulesRepo(t, liveChecks, declared, slug = "example/tool") {
+function rulesRepo(t, liveChecks, declared, slug = "example/tool", upToDate = false) {
   const dir = mkdtempSync(join(tmpdir(), "standard-checks-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   execFileSync("git", ["init", "-q", dir]);
@@ -60,7 +60,8 @@ function rulesRepo(t, liveChecks, declared, slug = "example/tool") {
   writeFileSync(join(dir, "LICENSE"), "MIT");
   writeFileSync(join(dir, "README.md"), "# " + slug.split("/")[1] + "\n\nA tool.\n\n```sh\ntool\n```\n\n## license\nMIT\n");
   const rules = [{ type: "deletion" }, { type: "non_fast_forward" }, { type: "pull_request" },
-    { type: "required_status_checks", parameters: { required_status_checks: [{ context: "standard / check" }, ...liveChecks] } }];
+    { type: "required_status_checks", parameters: { strict_required_status_checks_policy: upToDate,
+      required_status_checks: [{ context: "standard / check" }, ...liveChecks] } }];
   writeFileSync(join(dir, "gh"), `#!/bin/sh
 case "$2" in
   repos/${slug}) echo '{"description":"A tool.","default_branch":"main"}' ;;
@@ -118,6 +119,51 @@ exit 0
     { context: "build (22.x)", integration_id: 15368 },
     { context: "codex-review" },
   ]);
+});
+
+// hub-n63h4: settings.sh always wrote strict=false, which undid a
+// repo's "require branches up to date" and stopped ops-sync's auto-merge.
+test("a repo opts into up-to-date branches in .github/required-checks", t => {
+  const declared = "build\nrequire: up to date\n";
+  const live = [{ context: "build", integration_id: 15368 }];
+  const matching = rulesRepo(t, live, declared, "example/tool", true);
+  assert.equal(matching.status, 0, matching.stderr);
+  assert.doesNotMatch(matching.stderr + matching.stdout, /"require: up to date"/, "the directive is not a check");
+
+  const notApplied = rulesRepo(t, live, declared, "example/tool", false);
+  assert.equal(notApplied.status, 1);
+  assert.match(notApplied.stderr, /does not require branches to be up to date/);
+
+  const undeclared = rulesRepo(t, live, "build\n", "example/tool", true);
+  assert.equal(undeclared.status, 1);
+  assert.match(undeclared.stderr, /add the line "require: up to date"/);
+});
+
+test("settings.sh requires up-to-date branches only where a repo declares it", t => {
+  for (const [text, strict] of [["build\nrequire: up to date\n", true], ["build\n", false]]) {
+    const dir = mkdtempSync(join(tmpdir(), "standard-strict-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    writeFileSync(join(dir, "required-checks"), text);
+    writeFileSync(join(dir, "gh"), `#!/bin/bash
+args="$*"
+case "$args" in
+  *"contents/.github/required-checks"*) cat "${dir}/required-checks" ;;
+  *"--jq .security_and_analysis"*) echo "enabled enabled" ;;
+  *"actions/permissions --jq"*) echo all ;;
+  *"repos/Quisharoo/tool/rulesets --jq"*) echo 7 ;;
+  *"-X PUT repos/Quisharoo/tool/rulesets/7"*) cat > "${dir}/ruleset.json" ;;
+esac
+exit 0
+`, { mode: 0o755 });
+    const run = spawnSync("bash", [fileURLToPath(new URL("./settings.sh", import.meta.url)), "tool"], {
+      encoding: "utf8", env: { ...process.env, PATH: dir + ":" + process.env.PATH },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const rule = JSON.parse(readFileSync(join(dir, "ruleset.json"), "utf8")).rules
+      .find(r => r.type === "required_status_checks").parameters;
+    assert.equal(rule.strict_required_status_checks_policy, strict, text);
+    assert.deepEqual(rule.required_status_checks.map(c => c.context), ["standard / check", "build"]);
+  }
 });
 
 test("the shared repository calls Dependabot from self.yml across owner case changes", t => {

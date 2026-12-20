@@ -6,7 +6,7 @@ import { existsSync, readFileSync, lstatSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 import { once } from "node:events";
 import { pipeline } from "node:stream/promises";
-import { ANY_SOURCE_PREFIX, parseRequiredChecks } from "./required-checks.mjs";
+import { ANY_SOURCE_PREFIX, UP_TO_DATE_LINE, parseRequiredChecks, requiresUpToDate } from "./required-checks.mjs";
 import { privateReason } from "./private-data.mjs";
 
 function inspect(path, content) {
@@ -205,7 +205,8 @@ const required = requiredChecks.map((c) => c.context);
 if (!required.includes("standard / check")) fail(`${meta.default_branch} must require the "standard / check" status: run settings.sh`);
 // a repo's own required checks live in .github/required-checks; required-checks.mjs owns its syntax
 const declaredPath = join(dir, ".github/required-checks");
-const declaredChecks = existsSync(declaredPath) ? parseRequiredChecks(readFileSync(declaredPath, "utf8")) : [];
+const declaredText = existsSync(declaredPath) ? readFileSync(declaredPath, "utf8") : "";
+const declaredChecks = parseRequiredChecks(declaredText);
 const declared = declaredChecks.map((c) => c.context);
 // The settings workflow applies a merged change within the hour, so a pull
 // request or a fresh push only warns; the weekly run and a local run fail.
@@ -222,6 +223,10 @@ const wrongSource = declaredChecks.filter((d) => {
   return live && (live.integration_id ?? null) !== (d.integration_id ?? null);
 });
 if (wrongSource.length) settingsPending(`${meta.default_branch} requires ${wrongSource.map((c) => `"${c.context}"`).join(", ")} from a different source than .github/required-checks declares: ${applyNow}`);
+const liveUpToDate = rules.some((r) => r.type === "required_status_checks" && r.parameters?.strict_required_status_checks_policy === true);
+if (requiresUpToDate(declaredText) !== liveUpToDate) settingsPending(liveUpToDate
+  ? `${meta.default_branch} requires branches to be up to date, which .github/required-checks does not declare: add the line "${UP_TO_DATE_LINE}", or ${applyNow} to drop it`
+  : `${meta.default_branch} does not require branches to be up to date, as .github/required-checks declares with "${UP_TO_DATE_LINE}": ${applyNow}`);
 const undeclared = required.filter((c) => c !== "standard / check" && !declared.includes(c));
 if (undeclared.length) settingsPending(`${meta.default_branch} requires ${undeclared.map((c) => `"${c}"`).join(", ")}, which .github/required-checks does not list: add them there (prefix "${ANY_SOURCE_PREFIX}" for a status another account posts, such as codex-review), or ${applyNow} to remove the rule`);
 // merge settings are only visible with push access, so CI's read-only token skips this
