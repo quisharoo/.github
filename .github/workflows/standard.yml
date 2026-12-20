@@ -38,7 +38,7 @@ jobs:
           ref: ${{ github.repository == 'Quisharoo/.github' && github.sha || 'main' }}
       - name: Test repository and independent PR checks
         if: github.repository == 'Quisharoo/.github' && !inputs.consumer
-        run: node --test .standard/check-repo.test.mjs .standard/published-text.test.mjs .standard/independent-pr/check.test.mjs
+        run: node --test .standard/check-repo.test.mjs .standard/published-text.test.mjs .standard/independent-pr/check.test.mjs .standard/independent-pr/github.test.mjs
       - name: Check for stacked commits
         if: github.event_name == 'pull_request' && !inputs.consumer
         uses: ./.standard/independent-pr
