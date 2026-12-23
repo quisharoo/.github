@@ -9,16 +9,16 @@ import { pipeline } from "node:stream/promises";
 import { ANY_SOURCE_PREFIX, UP_TO_DATE_LINE, parseRequiredChecks, requiresUpToDate } from "./required-checks.mjs";
 import { privateReason } from "./private-data.mjs";
 
-function inspect(path, content) {
+function inspect(path, content, alreadyPublic = () => false) {
   for (const [i, line] of content.split("\n").entries()) {
     const reason = privateReason(line);
-    if (reason) fail(`${path}:${i + 1}: ${reason}. Remove from affected commits or mark a harmless example with public-ok: and a reason on that line.`);
+    if (reason && !alreadyPublic(line)) fail(`${path}:${i + 1}: ${reason}. Remove from affected commits or mark a harmless example with public-ok: and a reason on that line.`);
   }
 }
 
 // Read each reachable blob once, including files deleted before the tip.
 // Git frames objects by byte length, even when a file contains newlines or NULs.
-async function history(revisions) {
+async function history(revisions, alreadyPublic) {
   const options = { cwd: dir, stdio: ["pipe", "pipe", "inherit"] };
   const list = spawn("git", ["rev-list", "--objects", "--filter=object:type=blob", ...revisions], options);
   const cat = spawn("git", ["cat-file", "--batch=%(objectname) %(objecttype) %(objectsize) %(rest)"], options);
@@ -34,7 +34,10 @@ async function history(revisions) {
         remaining -= end;
         if (remaining) continue;
         const [id, type, , path] = header;
-        if (type === "blob") inspect(`${path || "(blob)"} (${id.slice(0, 12)})`, Buffer.concat(chunks).toString());
+        if (type === "blob") {
+          const exempt = path && alreadyPublic ? (line) => alreadyPublic(path, line) : undefined;
+          inspect(`${path || "(blob)"} (${id.slice(0, 12)})`, Buffer.concat(chunks).toString(), exempt);
+        }
         header = null;
       } else {
         if (chunks.at(-1).at(-1) !== 10) continue;
@@ -73,7 +76,12 @@ async function beforePush() {
   }
   if (visibility.stdout.trim() !== "public") return;
   // Inspect the objects being sent, even on a new branch or a push from a dirty tree.
-  await history([...tips, "--not", "--remotes=origin"]);
+  // A line already in the same file on the remote is public, so resending it exposes nothing.
+  const published = sh("git", ["for-each-ref", "--format=%(objectname)", "refs/remotes/origin"]).split("\n").filter(Boolean);
+  const alreadyPublic = (path, line) => published.length > 0 && spawnSync("git",
+    ["grep", "-h", "-F", "-e", line, ...published, "--", `:(literal)${path}`], { cwd: dir, encoding: "utf8", maxBuffer: 64 << 20 })
+    .stdout.split("\n").includes(line);
+  await history([...tips, "--not", "--remotes=origin"], alreadyPublic);
 }
 
 if (hook || args.includes("--history")) {

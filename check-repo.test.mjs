@@ -172,3 +172,47 @@ test("the shared repository calls Dependabot from self.yml across owner case cha
     assert.equal(result.status, 0, result.stderr);
   }
 });
+
+// A regenerated file resent an existing public example, so every unchanged
+// line was reported as a new leak. Only lines the remote lacks are new.
+test("before a push, only lines the remote does not already have are checked", t => {
+  const dir = mkdtempSync(join(tmpdir(), "standard-push-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("config", "user.email", "test@example.invalid");
+  git("config", "user.name", "test");
+  git("config", "commit.gpgsign", "false");
+  git("remote", "add", "origin", "https://github.com/example/tool");
+  writeFileSync(join(dir, "gh"), "#!/bin/sh\necho public\n", { mode: 0o755 });
+  const token = ["ghp", "_", "A".repeat(36)].join("");
+  writeFileSync(join(dir, "golden.json"), `{"example": "${token}"}\n`);
+  git("add", "-A");
+  git("commit", "-qm", "published");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+
+  const push = () => spawnSync(process.execPath,
+    [fileURLToPath(new URL("./check-repo.mjs", import.meta.url)), "--pre-push"], {
+      cwd: dir, encoding: "utf8", input: `refs/heads/main ${git("rev-parse", "HEAD")} refs/heads/main ${"0".repeat(40)}\n`,
+      env: { ...process.env, PATH: dir + ":" + process.env.PATH },
+    });
+
+  writeFileSync(join(dir, "golden.json"), `{"example": "${token}"}\n{"count": 2}\n`);
+  git("commit", "-qam", "regenerated");
+  const resent = push();
+  assert.equal(resent.status, 0, resent.stderr);
+
+  writeFileSync(join(dir, "golden.json"), `{"example": "${token}"}\n{"count": 2}\n{"new": "${token}x"}\n`);
+  git("commit", "-qam", "new token");
+  const leaked = push();
+  assert.equal(leaked.status, 1);
+  assert.match(leaked.stderr, /golden\.json.*:3: provider token/);
+
+  writeFileSync(join(dir, "moved.json"), `{"example": "${token}"}\n{"moved": true}\n`);
+  git("checkout", "-q", "HEAD~1", "--", "golden.json");
+  git("add", "-A");
+  git("commit", "-qm", "copied to another file");
+  const copied = push();
+  assert.equal(copied.status, 1);
+  assert.match(copied.stderr, /moved\.json.*:1: provider token/);
+});
