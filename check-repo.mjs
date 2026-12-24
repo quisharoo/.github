@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { once } from "node:events";
 import { pipeline } from "node:stream/promises";
 import { ANY_SOURCE_PREFIX, UP_TO_DATE_LINE, parseRequiredChecks, requiresUpToDate } from "./required-checks.mjs";
-import { privateReason } from "./private-data.mjs";
+import { acceptedHistoryBlob, privateReason } from "./private-data.mjs";
 
 function inspect(path, content, alreadyPublic = () => false) {
   for (const [i, line] of content.split("\n").entries()) {
@@ -18,7 +18,7 @@ function inspect(path, content, alreadyPublic = () => false) {
 
 // Read each reachable blob once, including files deleted before the tip.
 // Git frames objects by byte length, even when a file contains newlines or NULs.
-async function history(revisions, alreadyPublic) {
+async function history(revisions, { alreadyPublic, repository }) {
   const options = { cwd: dir, stdio: ["pipe", "pipe", "inherit"] };
   const list = spawn("git", ["rev-list", "--objects", "--filter=object:type=blob", ...revisions], options);
   const cat = spawn("git", ["cat-file", "--batch=%(objectname) %(objecttype) %(objectsize) %(rest)"], options);
@@ -34,7 +34,7 @@ async function history(revisions, alreadyPublic) {
         remaining -= end;
         if (remaining) continue;
         const [id, type, , path] = header;
-        if (type === "blob") {
+        if (type === "blob" && !acceptedHistoryBlob(repository, id)) {
           const exempt = path && alreadyPublic ? (line) => alreadyPublic(path, line) : undefined;
           inspect(`${path || "(blob)"} (${id.slice(0, 12)})`, Buffer.concat(chunks).toString(), exempt);
         }
@@ -62,9 +62,15 @@ const fail = (message) => failures.push(message);
 const sh = (cmd, cmdArgs) =>
   execFileSync(cmd, cmdArgs, { cwd: dir, encoding: "utf8" }).trim();
 
+function githubOrigin(...options) {
+  const origin = spawnSync("git", ["remote", "get-url", ...options, "origin"], { cwd: dir, encoding: "utf8" });
+  return origin.stdout?.trim().match(/^(?:(?:https?|ssh):\/\/(?:[^/]*@)?github\.com(?::\d+)?\/|(?:git@)?github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i)?.[1];
+}
+
+const repository = () => process.env.GITHUB_REPOSITORY ?? githubOrigin();
+
 async function beforePush() {
-  const origin = spawnSync("git", ["remote", "get-url", "--push", "origin"], { encoding: "utf8" });
-  const slug = origin.stdout?.trim().match(/^(?:(?:https?|ssh):\/\/(?:[^/]*@)?github\.com(?::\d+)?\/|(?:git@)?github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i)?.[1];
+  const slug = githubOrigin("--push");
   if (!slug) return;
   const tips = readFileSync(0, "utf8").trim().split("\n")
     .map(line => line.split(" ")[1]).filter(id => id && !/^0+$/.test(id));
@@ -81,14 +87,14 @@ async function beforePush() {
   const alreadyPublic = (path, line) => published.length > 0 && spawnSync("git",
     ["grep", "-h", "-F", "-e", line, ...published, "--", `:(literal)${path}`], { cwd: dir, encoding: "utf8", maxBuffer: 64 << 20 })
     .stdout.split("\n").includes(line);
-  await history([...tips, "--not", "--remotes=origin"], alreadyPublic);
+  await history([...tips, "--not", "--remotes=origin"], { alreadyPublic });
 }
 
 if (hook || args.includes("--history")) {
   if (hook) await beforePush();
   else {
     if (sh("git", ["rev-parse", "--is-shallow-repository"]) === "true") throw Error("Run git fetch --unshallow before checking history.");
-    await history(["--all"]);
+    await history(["--all"], { repository: repository() });
   }
   failures.forEach(message => console.error(message));
   process.exit(failures.length ? 1 : 0);
@@ -106,8 +112,8 @@ if (failures.length) {
   process.exit(1);
 }
 
-const remote = sh("git", ["remote", "get-url", "origin"]);
-const slug = process.env.GITHUB_REPOSITORY ?? remote.match(/github\.com[:/](.+?)(\.git)?$/)[1];
+const slug = repository();
+if (!slug) throw Error("Set GITHUB_REPOSITORY or configure a GitHub origin.");
 const name = slug.split("/")[1];
 const meta = JSON.parse(sh("gh", ["api", `repos/${slug}`]));
 for (const feature of ["secret_scanning", "secret_scanning_push_protection"]) {

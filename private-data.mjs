@@ -52,3 +52,31 @@ export function privateReason(line) {
   return reason;
 }
 
+// hub-ch6x5: owner-reviewed versions in public history only. A byte change
+// produces a different Git blob ID and gets the full scan again.
+const acceptedHistory = new Map([
+  ["quisharoo/give-yourself-a-raise", new Set([
+    "0ef27d4c848baa709975173052f4728275bdb969", // .beads/issues.jsonl
+    "4a0be226058f4cc260eeed7b1d0541f5b6c32b2c", // .beads/issues.jsonl
+    "d566395d9e9edcd9fbfc79671445705b7cb1cb61", // .beads/issues.jsonl
+    "bc3bfa2bc729daa8c260e4c876be47b449a31651", // docs/privacy-policy.md
+    "fb8f88b50547176c0b267348c7de59f500927764", // docs/privacy-policy.md
+    "7dbdd0175c09750ef98a4a90c6ef1116bb5e4868", // docs/terms-of-service.md
+    "c2365a48638dc0cbf324f868721f5567e015f3fe", // docs/terms-of-service.md
+    "6550d1536938e18b37db42d44e73d0e218c7588a", // site/privacy/index.html
+    "7f0468018aba55964ec77fea17fddd3d852c5c75", // site/privacy/index.html
+    "2fc0cfa8296ed926684dbf4cc81d361872806f75", // site/terms/index.html
+    "467a8b09a856fcbfb7fdbb377966e07e44ffb906", // site/terms/index.html
+    "1782c2b08be739d4a7ede7416cb81b7516b99d33", // src/app/privacy/page.tsx
+    "d73f8105d6be82738e1dac440f71f0427fc1ed0b", // src/app/privacy/page.tsx
+    "255a08d96a5b9bfa84659a7528280e4e8c47d6c0", // src/app/terms/page.tsx
+    "57ed264c389e006f34e839cefab6b9ede3fb3602", // src/lib/legal/documents.ts
+  ])],
+  ["quisharoo/my-family", new Set([
+    "5532d00fc167d9c9238fe46038ddc0387fa02f43", // build-viz-data.mjs
+  ])],
+]);
+
+export function acceptedHistoryBlob(repository, id) {
+  return acceptedHistory.get(repository?.toLowerCase())?.has(id) ?? false;
+}

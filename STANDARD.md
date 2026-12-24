@@ -38,7 +38,7 @@ the checker scans tracked files for private network names and addresses, persona
 
 on every pull request the standard also applies these rules to the PR title, body and every commit message, which are public as soon as they are pushed. machine nicknames in prose pass; in host position they are still private. an edited body is checked again on the next push.
 
-the same checker runs before push on the owner's machines for public GitHub origins. it checks outgoing objects, including intermediate commits. a line that is already in the same file on the origin remote passes, since it is public already; a regenerated file can carry an existing example unchanged. the weekly run checks all fetched history (`--history` on a full clone). a historical finding names the blob so you can locate it with `git log --all --find-object=<blob>`. rotate exposed credentials immediately.
+the same checker runs before push on the owner's machines for public GitHub origins. it checks outgoing objects, including intermediate commits. a line that is already in the same file on the origin remote passes, since it is public already; a regenerated file can carry an existing example unchanged. the weekly run checks all fetched history (`--history` on a full clone). only this history scan skips owner-approved versions listed by repository and full Git blob ID in private-data.mjs. edits and tracked files still get the full scan. a historical finding names the blob so you can locate it with `git log --all --find-object=<blob>`. rotate exposed credentials immediately.
 
 ## settings
 
