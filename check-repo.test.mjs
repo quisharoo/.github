@@ -216,3 +216,30 @@ test("before a push, only lines the remote does not already have are checked", t
   assert.equal(copied.status, 1);
   assert.match(copied.stderr, /moved\.json.*:1: provider token/);
 });
+
+// Simulate Git's batch output so the test never needs the private contents.
+test("history accepts only the reviewed full blob ID in its own repository", t => {
+  const dir = mkdtempSync(join(tmpdir(), "standard-history-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "git"), `#!/bin/sh
+case "$1" in
+  rev-parse) echo false ;;
+  rev-list) echo "$BLOB" ;;
+  cat-file) read -r id; echo "$id blob \${#VALUE} build-viz-data.mjs"; echo "$VALUE" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+  const scan = (slug, id) => spawnSync(process.execPath,
+    [fileURLToPath(new URL("./check-repo.mjs", import.meta.url)), dir, "--history"], {
+      encoding: "utf8", env: { ...process.env, PATH: dir + ":" + process.env.PATH,
+        GITHUB_REPOSITORY: slug, BLOB: id, VALUE: "ghp_" + "A".repeat(36) },
+    });
+  const repo = "Quisharoo/my-family";
+  const accepted = "5532d00fc167d9c9238fe46038ddc0387fa02f43";
+  const reviewed = scan(repo, accepted);
+  assert.equal(reviewed.status, 0, reviewed.stderr);
+  for (const result of [scan(repo, accepted.slice(0, -1) + "4"), scan("other/my-family", accepted)]) {
+    assert.equal(result.status, 1, "Keep history exceptions scoped to the repository and full blob ID");
+    assert.match(result.stderr, /build-viz-data\.mjs.*provider token/);
+  }
+});
